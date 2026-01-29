@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Products – db.json</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="container header__inner">
+        <div>
+          <h1 class="title">Danh sách sản phẩm</h1>
+          <p class="subtitle">Load trực tiếp từ <code>db.json</code></p>
+        </div>
+
+        <div class="controls">
+          <label class="control">
+            <span class="control__label">Tìm kiếm</span>
+            <input id="search" class="input" placeholder="Nhập tên / mô tả…" autocomplete="off" />
+          </label>
+
+          <label class="control">
+            <span class="control__label">Danh mục</span>
+            <select id="category" class="select"></select>
+          </label>
+
+          <label class="control">
+            <span class="control__label">Sắp xếp</span>
+            <select id="sort" class="select">
+              <option value="newest">Mới nhất</option>
+              <option value="price-asc">Giá tăng dần</option>
+              <option value="price-desc">Giá giảm dần</option>
+              <option value="title-asc">Tên A → Z</option>
+              <option value="title-desc">Tên Z → A</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="stats">
+        <div id="status" class="status" aria-live="polite"></div>
+      </section>
+
+      <section>
+        <div id="grid" class="grid" role="list"></div>
+      </section>
+    </main>
+
+    <template id="card-template">
+      <article class="card" role="listitem">
+        <div class="card__image-wrap">
+          <img class="card__image" alt="" loading="lazy" />
+        </div>
+        <div class="card__body">
+          <div class="card__top">
+            <h2 class="card__title"></h2>
+            <div class="card__price"></div>
+          </div>
+          <div class="card__meta"></div>
+          <p class="card__desc"></p>
+        </div>
+      </article>
+    </template>
+
+    <script src="app.js" defer></script>
+  </body>
+</html>
