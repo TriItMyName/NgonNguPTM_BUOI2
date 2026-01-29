@@ -1,17 +1,34 @@
-const DB_URL = "./db.json";
+const API_BASE = "http://localhost:3000";
 
-/** @typedef {{ id:number, title:string, slug?:string, price:number, description?:string, category?:{id:number,name:string,slug?:string}, images?:string[], creationAt?:string }} Product */
-
-const tbodyEl = document.getElementById("table-body");
 const statusEl = document.getElementById("status");
-const searchEl = document.getElementById("search");
-const categoryEl = document.getElementById("category");
-const resetEl = document.getElementById("reset");
-const sortButtons = Array.from(document.querySelectorAll("[data-sort]"));
 
-/** @type {Product[]} */
-let allProducts = [];
-let currentSort = "title-asc";
+const postsBodyEl = document.getElementById("posts-body");
+const postIdEl = document.getElementById("post-id");
+const postTitleEl = document.getElementById("post-title");
+const postViewsEl = document.getElementById("post-views");
+const postSaveEl = document.getElementById("post-save");
+const postClearEl = document.getElementById("post-clear");
+const reloadEl = document.getElementById("reload");
+
+const commentsBodyEl = document.getElementById("comments-body");
+const commentIdEl = document.getElementById("comment-id");
+const commentPostIdEl = document.getElementById("comment-postId");
+const commentTextEl = document.getElementById("comment-text");
+const commentSaveEl = document.getElementById("comment-save");
+const commentClearEl = document.getElementById("comment-clear");
+
+/** @typedef {{ id: string, title: string, views: number, isDeleted: boolean }} Post */
+/** @typedef {{ id: string, text: string, postId: string }} Comment */
+
+/** @type {Post[]} */
+let posts = [];
+/** @type {Comment[]} */
+let comments = [];
+
+function safeText(value) {
+  if (value === null || value === undefined) return "";
+  return String(value);
+}
 
 function setStatus(message, variant = "") {
   statusEl.textContent = message;
@@ -20,267 +37,315 @@ function setStatus(message, variant = "") {
   statusEl.classList.toggle("alert-secondary", !variant);
 }
 
-function safeText(value) {
-  if (value === null || value === undefined) return "";
-  return String(value);
+function parseViews(value) {
+  const trimmed = safeText(value).trim();
+  if (!trimmed) return 0;
+
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) return 0;
+  return num;
 }
 
-function formatPrice(value) {
-  const numberValue = Number(value);
-  if (!Number.isFinite(numberValue)) return safeText(value);
+function normalizeId(value) {
+  const id = safeText(value).trim();
+  return id;
+}
 
+function getNextId(items) {
+  let max = 0;
+  for (const it of items) {
+    const n = Number.parseInt(String(it?.id ?? ""), 10);
+    if (Number.isFinite(n)) max = Math.max(max, n);
+  }
+  return String(max + 1);
+}
+
+async function apiFetch(path, options = {}) {
+  const url = `${API_BASE}${path}`;
+  let res;
   try {
-    return new Intl.NumberFormat("vi-VN", {
-      style: "currency",
-      currency: "VND",
-      maximumFractionDigits: 0,
-    }).format(numberValue * 1000);
-  } catch {
-    return `${numberValue}`;
-  }
-}
-
-function getPrimaryImage(product) {
-  const url = product?.images?.[0];
-  const fallback = "https://placehold.co/600x400?text=No+Image";
-  if (typeof url !== "string") return fallback;
-
-  const trimmed = url.trim();
-  if (trimmed.length === 0) return fallback;
-
-  // Some demo image hosts (e.g. placeimg.com) are no longer reliable and may fail DNS.
-  try {
-    const parsed = new URL(trimmed, window.location.href);
-    if (parsed.hostname === "placeimg.com" || parsed.hostname.endsWith(".placeimg.com")) {
-      return fallback;
-    }
-  } catch {
-    // If URL parsing fails, keep the original string (could be a relative path).
-  }
-
-  return trimmed;
-}
-
-function attachImageFallback(imgEl, altText) {
-  const fallback = "https://placehold.co/600x400?text=No+Image";
-  imgEl.alt = safeText(altText);
-  imgEl.referrerPolicy = "no-referrer";
-
-  const onError = () => {
-    if (imgEl.dataset.fallbackApplied === "1") return;
-    imgEl.dataset.fallbackApplied = "1";
-    imgEl.src = fallback;
-  };
-
-  imgEl.addEventListener("error", onError, { once: false });
-}
-
-function formatDateTime(value) {
-  const time = Date.parse(value ?? "");
-  if (!Number.isFinite(time) || time <= 0) return "";
-  try {
-    return new Intl.DateTimeFormat("vi-VN", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(new Date(time));
-  } catch {
-    return new Date(time).toISOString();
-  }
-}
-
-function buildCategoryOptions(products) {
-  const categories = new Map();
-  for (const p of products) {
-    const c = p?.category;
-    if (c && typeof c.id === "number") {
-      const key = String(c.id);
-      if (!categories.has(key)) categories.set(key, c);
-    }
-  }
-
-  const sorted = Array.from(categories.values()).sort((a, b) =>
-    safeText(a.name).localeCompare(safeText(b.name), "vi")
-  );
-
-  categoryEl.innerHTML = "";
-  const allOpt = document.createElement("option");
-  allOpt.value = "";
-  allOpt.textContent = "Tất cả";
-  categoryEl.appendChild(allOpt);
-
-  for (const c of sorted) {
-    const opt = document.createElement("option");
-    opt.value = String(c.id);
-    opt.textContent = safeText(c.name);
-    categoryEl.appendChild(opt);
-  }
-}
-
-function normalizeForSearch(text) {
-  return safeText(text).toLowerCase().trim();
-}
-
-function onChanged(element, callback, options = {}) {
-  const delay = Number(options.delay ?? 200);
-  let timer = 0;
-
-  const run = () => {
-    if (timer) window.clearTimeout(timer);
-    timer = window.setTimeout(() => callback(), delay);
-  };
-
-  element.addEventListener("input", run);
-  element.addEventListener("change", run);
-
-  return () => {
-    element.removeEventListener("input", run);
-    element.removeEventListener("change", run);
-  };
-}
-
-function setSort(mode) {
-  currentSort = mode;
-  for (const btn of sortButtons) {
-    const isActive = btn.dataset.sort === mode;
-    btn.classList.toggle("active", isActive);
-
-    btn.classList.toggle("btn-outline-light", !isActive);
-    btn.classList.toggle("btn-light", isActive);
-    btn.classList.toggle("text-dark", isActive);
-  }
-  applyFilters();
-}
-
-function applyFilters() {
-  const q = normalizeForSearch(searchEl.value);
-  const categoryId = categoryEl.value;
-  const sortMode = currentSort;
-
-  let items = allProducts.slice();
-
-  if (categoryId) {
-    items = items.filter((p) => String(p?.category?.id ?? "") === categoryId);
-  }
-
-  if (q) {
-    items = items.filter((p) => {
-      const hay = normalizeForSearch(p.title);
-      return hay.includes(q);
+    res = await fetch(url, {
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.headers ?? {}),
+      },
+      ...options,
     });
-  }
-
-  items.sort((a, b) => {
-    switch (sortMode) {
-      case "price-asc":
-        return Number(a.price) - Number(b.price);
-      case "price-desc":
-        return Number(b.price) - Number(a.price);
-      case "title-asc":
-        return safeText(a.title).localeCompare(safeText(b.title), "vi");
-      case "title-desc":
-        return safeText(b.title).localeCompare(safeText(a.title), "vi");
-      default: {
-        const ad = Date.parse(a.creationAt ?? "") || 0;
-        const bd = Date.parse(b.creationAt ?? "") || 0;
-        return bd - ad;
-      }
-    }
-  });
-
-  render(items);
-
-  const parts = [];
-  parts.push(`Hiển thị ${items.length}/${allProducts.length} sản phẩm`);
-  if (categoryId) {
-    const label = categoryEl.selectedOptions?.[0]?.textContent;
-    if (label) parts.push(`Danh mục: ${label}`);
-  }
-  if (q) parts.push(`Từ khóa: “${q}”`);
-
-  setStatus(parts.join(" • "), "ok");
-}
-
-function render(products) {
-  const template = document.getElementById("row-template");
-  tbodyEl.innerHTML = "";
-
-  const fragment = document.createDocumentFragment();
-
-  for (const p of products) {
-    const node = template.content.cloneNode(true);
-
-    const img = node.querySelector(".product-thumb");
-    attachImageFallback(img, p.title);
-    img.src = getPrimaryImage(p);
-
-    node.querySelector(".product-title").textContent = safeText(p.title);
-    node.querySelector(".product-sub").textContent = `ID: ${p.id}`;
-    node.querySelector(".product-category").textContent = safeText(p?.category?.name ?? "Unknown");
-    node.querySelector(".product-price").textContent = formatPrice(p.price);
-    node.querySelector(".product-created").textContent = formatDateTime(p.creationAt);
-
-    const delBtn = node.querySelector('[data-action="delete"]');
-    delBtn.addEventListener("click", () => {
-      const ok = window.confirm(`Xóa sản phẩm “${safeText(p.title)}” (ID: ${p.id})?`);
-      if (!ok) return;
-      allProducts = allProducts.filter((x) => x.id !== p.id);
-      applyFilters();
-    });
-
-    fragment.appendChild(node);
-  }
-
-  tbodyEl.appendChild(fragment);
-}
-
-async function loadDb() {
-  setStatus("Đang tải dữ liệu từ db.json…");
-
-  let response;
-  try {
-    response = await fetch(DB_URL, { cache: "no-store" });
   } catch (e) {
-    setStatus(
-      "Không thể fetch db.json. Hãy chạy bằng server local (không mở file trực tiếp).",
-      "error"
-    );
+    setStatus("Không gọi được API. Hãy chạy json-server và mở bằng server local.", "error");
     throw e;
   }
 
-  if (!response.ok) {
-    const msg = `Lỗi tải db.json: HTTP ${response.status}`;
-    setStatus(msg, "error");
-    throw new Error(msg);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status} ${res.statusText} ${text}`.trim());
   }
 
-  const data = await response.json();
+  if (res.status === 204) return null;
+  return res.json();
+}
 
-  if (!Array.isArray(data)) {
-    const msg = "db.json hiện không phải mảng root ([]).";
-    setStatus(msg, "error");
-    throw new Error(msg);
+function clearPostForm() {
+  postIdEl.value = "";
+  postTitleEl.value = "";
+  postViewsEl.value = "";
+}
+
+function clearCommentForm() {
+  commentIdEl.value = "";
+  commentPostIdEl.value = "";
+  commentTextEl.value = "";
+}
+
+function renderPosts() {
+  postsBodyEl.innerHTML = "";
+  const sorted = posts.slice().sort((a, b) => Number(a.id) - Number(b.id));
+
+  const fragment = document.createDocumentFragment();
+  for (const p of sorted) {
+    const tr = document.createElement("tr");
+    if (p.isDeleted) tr.classList.add("opacity-75");
+
+    const titleHtml = p.isDeleted
+      ? `<span class="text-decoration-line-through">${safeText(p.title)}</span>`
+      : safeText(p.title);
+    const viewsHtml = p.isDeleted
+      ? `<span class="text-decoration-line-through">${safeText(p.views)}</span>`
+      : safeText(p.views);
+
+    tr.innerHTML = `
+      <td class="fw-semibold">${safeText(p.id)}</td>
+      <td>${titleHtml}</td>
+      <td class="text-end">${viewsHtml}</td>
+      <td class="text-center">
+        ${p.isDeleted ? '<span class="badge text-bg-danger">true</span>' : '<span class="badge text-bg-success">false</span>'}
+      </td>
+      <td class="text-end">
+        <div class="btn-group btn-group-sm" role="group">
+          <button type="button" class="btn btn-outline-light" data-action="edit">Edit</button>
+          ${
+            p.isDeleted
+              ? '<button type="button" class="btn btn-outline-warning" data-action="restore">Restore</button>'
+              : '<button type="button" class="btn btn-outline-danger" data-action="delete">Delete</button>'
+          }
+        </div>
+      </td>
+    `;
+
+    tr.querySelector('[data-action="edit"]').addEventListener("click", () => {
+      postIdEl.value = safeText(p.id);
+      postTitleEl.value = safeText(p.title);
+      postViewsEl.value = safeText(p.views);
+    });
+
+    const deleteBtn = tr.querySelector('[data-action="delete"]');
+    if (deleteBtn) {
+      deleteBtn.addEventListener("click", async () => {
+        const ok = window.confirm(`Xoá mềm post ID ${p.id}?`);
+        if (!ok) return;
+
+        try {
+          await apiFetch(`/posts/${encodeURIComponent(p.id)}`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ isDeleted: true }),
+            }
+          );
+          await reloadAll();
+          setStatus(`Đã xoá mềm post ${p.id}`, "ok");
+        } catch (e) {
+          setStatus(`Lỗi xoá mềm: ${e.message}`, "error");
+        }
+      });
+    }
+
+    const restoreBtn = tr.querySelector('[data-action="restore"]');
+    if (restoreBtn) {
+      restoreBtn.addEventListener("click", async () => {
+        try {
+          await apiFetch(`/posts/${encodeURIComponent(p.id)}`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ isDeleted: false }),
+            }
+          );
+          await reloadAll();
+          setStatus(`Đã khôi phục post ${p.id}`, "ok");
+        } catch (e) {
+          setStatus(`Lỗi khôi phục: ${e.message}`, "error");
+        }
+      });
+    }
+
+    fragment.appendChild(tr);
+  }
+  postsBodyEl.appendChild(fragment);
+}
+
+function renderComments() {
+  commentsBodyEl.innerHTML = "";
+  const sorted = comments.slice().sort((a, b) => Number(a.id) - Number(b.id));
+
+  const fragment = document.createDocumentFragment();
+  for (const c of sorted) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="fw-semibold">${safeText(c.id)}</td>
+      <td>${safeText(c.text)}</td>
+      <td class="text-center"><span class="badge text-bg-secondary">${safeText(c.postId)}</span></td>
+      <td class="text-end">
+        <div class="btn-group btn-group-sm" role="group">
+          <button type="button" class="btn btn-outline-light" data-action="edit">Edit</button>
+          <button type="button" class="btn btn-outline-danger" data-action="delete">Delete</button>
+        </div>
+      </td>
+    `;
+
+    tr.querySelector('[data-action="edit"]').addEventListener("click", () => {
+      commentIdEl.value = safeText(c.id);
+      commentPostIdEl.value = safeText(c.postId);
+      commentTextEl.value = safeText(c.text);
+    });
+
+    tr.querySelector('[data-action="delete"]').addEventListener("click", async () => {
+      const ok = window.confirm(`Xoá comment ID ${c.id}?`);
+      if (!ok) return;
+      try {
+        await apiFetch(`/comments/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+        await reloadAll();
+        setStatus(`Đã xoá comment ${c.id}`, "ok");
+      } catch (e) {
+        setStatus(`Lỗi xoá comment: ${e.message}`, "error");
+      }
+    });
+
+    fragment.appendChild(tr);
+  }
+  commentsBodyEl.appendChild(fragment);
+}
+
+async function reloadAll() {
+  try {
+    setStatus("Đang tải dữ liệu…");
+    const [postsData, commentsData] = await Promise.all([
+      apiFetch("/posts"),
+      apiFetch("/comments"),
+    ]);
+
+    posts = Array.isArray(postsData)
+      ? postsData.map((p) => ({
+          id: safeText(p?.id),
+          title: safeText(p?.title),
+          views: Number(p?.views ?? 0) || 0,
+          isDeleted: Boolean(p?.isDeleted),
+        }))
+      : [];
+
+    comments = Array.isArray(commentsData)
+      ? commentsData.map((c) => ({
+          id: safeText(c?.id),
+          text: safeText(c?.text),
+          postId: safeText(c?.postId),
+        }))
+      : [];
+
+    renderPosts();
+    renderComments();
+    setStatus(`OK • posts: ${posts.length} • comments: ${comments.length}`, "ok");
+  } catch (e) {
+    setStatus(`Lỗi tải dữ liệu: ${e.message}`, "error");
+    throw e;
+  }
+}
+
+async function savePost() {
+  const id = normalizeId(postIdEl.value);
+  const title = safeText(postTitleEl.value).trim();
+  const views = parseViews(postViewsEl.value);
+
+  if (!title) {
+    setStatus("Title không được để trống.", "error");
+    return;
   }
 
-  allProducts = data;
+  try {
+    if (!id) {
+      const nextId = getNextId(posts);
+      await apiFetch("/posts", {
+        method: "POST",
+        body: JSON.stringify({
+          id: nextId,
+          title,
+          views,
+          isDeleted: false,
+        }),
+      });
+      clearPostForm();
+      await reloadAll();
+      setStatus(`Đã tạo post mới ID ${nextId}`, "ok");
+      return;
+    }
 
-  buildCategoryOptions(allProducts);
-  setSort(currentSort);
+    // Update existing
+    await apiFetch(`/posts/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title, views }),
+    });
+    clearPostForm();
+    await reloadAll();
+    setStatus(`Đã cập nhật post ${id}`, "ok");
+  } catch (e) {
+    setStatus(`Lỗi lưu post: ${e.message}`, "error");
+  }
+}
+
+async function saveComment() {
+  const id = normalizeId(commentIdEl.value);
+  const postId = normalizeId(commentPostIdEl.value);
+  const text = safeText(commentTextEl.value).trim();
+
+  if (!postId) {
+    setStatus("PostId không được để trống.", "error");
+    return;
+  }
+  if (!text) {
+    setStatus("Text không được để trống.", "error");
+    return;
+  }
+
+  try {
+    if (!id) {
+      const nextId = getNextId(comments);
+      await apiFetch("/comments", {
+        method: "POST",
+        body: JSON.stringify({ id: nextId, text, postId }),
+      });
+      clearCommentForm();
+      await reloadAll();
+      setStatus(`Đã tạo comment mới ID ${nextId}`, "ok");
+      return;
+    }
+
+    await apiFetch(`/comments/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ text, postId }),
+    });
+    clearCommentForm();
+    await reloadAll();
+    setStatus(`Đã cập nhật comment ${id}`, "ok");
+  } catch (e) {
+    setStatus(`Lỗi lưu comment: ${e.message}`, "error");
+  }
 }
 
 function wireEvents() {
-  onChanged(searchEl, () => applyFilters(), { delay: 200 });
-  onChanged(categoryEl, () => applyFilters(), { delay: 0 });
+  postSaveEl.addEventListener("click", savePost);
+  postClearEl.addEventListener("click", clearPostForm);
+  reloadEl.addEventListener("click", () => reloadAll());
 
-  for (const btn of sortButtons) {
-    btn.addEventListener("click", () => setSort(btn.dataset.sort));
-  }
-
-  resetEl.addEventListener("click", () => {
-    searchEl.value = "";
-    categoryEl.value = "";
-    setSort("title-asc");
-  });
+  commentSaveEl.addEventListener("click", saveComment);
+  commentClearEl.addEventListener("click", clearCommentForm);
 }
 
 wireEvents();
-loadDb();
+reloadAll();
