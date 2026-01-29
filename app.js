@@ -2,19 +2,22 @@ const DB_URL = "./db.json";
 
 /** @typedef {{ id:number, title:string, slug?:string, price:number, description?:string, category?:{id:number,name:string,slug?:string}, images?:string[], creationAt?:string }} Product */
 
-const gridEl = document.getElementById("grid");
+const tbodyEl = document.getElementById("table-body");
 const statusEl = document.getElementById("status");
 const searchEl = document.getElementById("search");
 const categoryEl = document.getElementById("category");
-const sortEl = document.getElementById("sort");
+const resetEl = document.getElementById("reset");
+const sortButtons = Array.from(document.querySelectorAll("[data-sort]"));
 
 /** @type {Product[]} */
 let allProducts = [];
+let currentSort = "title-asc";
 
 function setStatus(message, variant = "") {
   statusEl.textContent = message;
-  statusEl.classList.toggle("status--ok", variant === "ok");
-  statusEl.classList.toggle("status--error", variant === "error");
+  statusEl.classList.toggle("alert-success", variant === "ok");
+  statusEl.classList.toggle("alert-danger", variant === "error");
+  statusEl.classList.toggle("alert-secondary", !variant);
 }
 
 function safeText(value) {
@@ -39,8 +42,50 @@ function formatPrice(value) {
 
 function getPrimaryImage(product) {
   const url = product?.images?.[0];
-  if (typeof url === "string" && url.trim().length > 0) return url;
-  return "https://placehold.co/600x400?text=No+Image";
+  const fallback = "https://placehold.co/600x400?text=No+Image";
+  if (typeof url !== "string") return fallback;
+
+  const trimmed = url.trim();
+  if (trimmed.length === 0) return fallback;
+
+  // Some demo image hosts (e.g. placeimg.com) are no longer reliable and may fail DNS.
+  try {
+    const parsed = new URL(trimmed, window.location.href);
+    if (parsed.hostname === "placeimg.com" || parsed.hostname.endsWith(".placeimg.com")) {
+      return fallback;
+    }
+  } catch {
+    // If URL parsing fails, keep the original string (could be a relative path).
+  }
+
+  return trimmed;
+}
+
+function attachImageFallback(imgEl, altText) {
+  const fallback = "https://placehold.co/600x400?text=No+Image";
+  imgEl.alt = safeText(altText);
+  imgEl.referrerPolicy = "no-referrer";
+
+  const onError = () => {
+    if (imgEl.dataset.fallbackApplied === "1") return;
+    imgEl.dataset.fallbackApplied = "1";
+    imgEl.src = fallback;
+  };
+
+  imgEl.addEventListener("error", onError, { once: false });
+}
+
+function formatDateTime(value) {
+  const time = Date.parse(value ?? "");
+  if (!Number.isFinite(time) || time <= 0) return "";
+  try {
+    return new Intl.DateTimeFormat("vi-VN", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(time));
+  } catch {
+    return new Date(time).toISOString();
+  }
 }
 
 function buildCategoryOptions(products) {
@@ -75,10 +120,41 @@ function normalizeForSearch(text) {
   return safeText(text).toLowerCase().trim();
 }
 
+function onChanged(element, callback, options = {}) {
+  const delay = Number(options.delay ?? 200);
+  let timer = 0;
+
+  const run = () => {
+    if (timer) window.clearTimeout(timer);
+    timer = window.setTimeout(() => callback(), delay);
+  };
+
+  element.addEventListener("input", run);
+  element.addEventListener("change", run);
+
+  return () => {
+    element.removeEventListener("input", run);
+    element.removeEventListener("change", run);
+  };
+}
+
+function setSort(mode) {
+  currentSort = mode;
+  for (const btn of sortButtons) {
+    const isActive = btn.dataset.sort === mode;
+    btn.classList.toggle("active", isActive);
+
+    btn.classList.toggle("btn-outline-light", !isActive);
+    btn.classList.toggle("btn-light", isActive);
+    btn.classList.toggle("text-dark", isActive);
+  }
+  applyFilters();
+}
+
 function applyFilters() {
   const q = normalizeForSearch(searchEl.value);
   const categoryId = categoryEl.value;
-  const sortMode = sortEl.value;
+  const sortMode = currentSort;
 
   let items = allProducts.slice();
 
@@ -88,7 +164,7 @@ function applyFilters() {
 
   if (q) {
     items = items.filter((p) => {
-      const hay = normalizeForSearch(`${p.title} ${p.description ?? ""}`);
+      const hay = normalizeForSearch(p.title);
       return hay.includes(q);
     });
   }
@@ -103,7 +179,6 @@ function applyFilters() {
         return safeText(a.title).localeCompare(safeText(b.title), "vi");
       case "title-desc":
         return safeText(b.title).localeCompare(safeText(a.title), "vi");
-      case "newest":
       default: {
         const ad = Date.parse(a.creationAt ?? "") || 0;
         const bd = Date.parse(b.creationAt ?? "") || 0;
@@ -126,42 +201,36 @@ function applyFilters() {
 }
 
 function render(products) {
-  const template = document.getElementById("card-template");
-  gridEl.innerHTML = "";
+  const template = document.getElementById("row-template");
+  tbodyEl.innerHTML = "";
 
   const fragment = document.createDocumentFragment();
 
   for (const p of products) {
     const node = template.content.cloneNode(true);
 
-    const img = node.querySelector(".card__image");
+    const img = node.querySelector(".product-thumb");
+    attachImageFallback(img, p.title);
     img.src = getPrimaryImage(p);
-    img.alt = safeText(p.title);
 
-    node.querySelector(".card__title").textContent = safeText(p.title);
-    node.querySelector(".card__price").textContent = formatPrice(p.price);
+    node.querySelector(".product-title").textContent = safeText(p.title);
+    node.querySelector(".product-sub").textContent = `ID: ${p.id}`;
+    node.querySelector(".product-category").textContent = safeText(p?.category?.name ?? "Unknown");
+    node.querySelector(".product-price").textContent = formatPrice(p.price);
+    node.querySelector(".product-created").textContent = formatDateTime(p.creationAt);
 
-    const metaEl = node.querySelector(".card__meta");
-    const cat = p?.category?.name ? `#${p.category.name}` : "#Unknown";
-    const id = `ID: ${p.id}`;
-
-    const catBadge = document.createElement("span");
-    catBadge.className = "badge";
-    catBadge.textContent = cat;
-
-    const idBadge = document.createElement("span");
-    idBadge.className = "badge";
-    idBadge.textContent = id;
-
-    metaEl.appendChild(catBadge);
-    metaEl.appendChild(idBadge);
-
-    node.querySelector(".card__desc").textContent = safeText(p.description);
+    const delBtn = node.querySelector('[data-action="delete"]');
+    delBtn.addEventListener("click", () => {
+      const ok = window.confirm(`Xóa sản phẩm “${safeText(p.title)}” (ID: ${p.id})?`);
+      if (!ok) return;
+      allProducts = allProducts.filter((x) => x.id !== p.id);
+      applyFilters();
+    });
 
     fragment.appendChild(node);
   }
 
-  gridEl.appendChild(fragment);
+  tbodyEl.appendChild(fragment);
 }
 
 async function loadDb() {
@@ -195,14 +264,22 @@ async function loadDb() {
   allProducts = data;
 
   buildCategoryOptions(allProducts);
-  applyFilters();
+  setSort(currentSort);
 }
 
 function wireEvents() {
-  const handler = () => applyFilters();
-  searchEl.addEventListener("input", handler);
-  categoryEl.addEventListener("change", handler);
-  sortEl.addEventListener("change", handler);
+  onChanged(searchEl, () => applyFilters(), { delay: 200 });
+  onChanged(categoryEl, () => applyFilters(), { delay: 0 });
+
+  for (const btn of sortButtons) {
+    btn.addEventListener("click", () => setSort(btn.dataset.sort));
+  }
+
+  resetEl.addEventListener("click", () => {
+    searchEl.value = "";
+    categoryEl.value = "";
+    setSort("title-asc");
+  });
 }
 
 wireEvents();

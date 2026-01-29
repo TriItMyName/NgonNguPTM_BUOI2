@@ -704,7 +704,7 @@
         "title": "Mất quyền kiểm soát 6",
         "slug": "mat-quyen-kiem-soat-6",
         "price": 106,
-        "description": "Sản phẩm Mất quyền kiểm soát số 6",
+        "description": "Sản phẩm Mất quyền kiểm soát số 6", 
         "category": {
             "id": 1,
             "name": "Clothes",
